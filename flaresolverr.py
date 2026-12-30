@@ -41,6 +41,7 @@ class FlareSolverr:
         self.proxy_url = proxy_url
         self.http_client: httpx.Client = http_client or httpx.Client()
         self.http_client.timeout = timeout
+        self.session_id: str = None
         self.update_session(session_id=session_id)
 
     @staticmethod
@@ -48,7 +49,8 @@ class FlareSolverr:
         return str(uuid.uuid4())
 
     def update_session(self, session_id=None) -> None:
-        self.session_id: str = session_id or self.random_session_id()
+        self.destroy_session()  # avoid leaking the previous session
+        self.session_id = session_id or self.random_session_id()
         payload = {
             'cmd': 'sessions.create',
             'session': self.session_id
@@ -58,6 +60,29 @@ class FlareSolverr:
         r = self.http_client.request(method='POST', url=self.url, json=payload)
         r.raise_for_status()
         print(f'session created: {r.json()}')
+
+    def destroy_session(self) -> None:
+        # each session keeps a browser running until it is destroyed.
+        if not self.session_id:
+            return
+        payload = {
+            'cmd': 'sessions.destroy',
+            'session': self.session_id
+        }
+        try:
+            r = self.http_client.request(
+                method='POST', url=self.url, json=payload, timeout=30)
+            r.raise_for_status()
+            print(f'session destroyed: {self.session_id}')
+        except httpx.HTTPError as e:
+            # cleanup failure should never override the actual result
+            print(f'failed to destroy session {self.session_id}: {e}')
+        finally:
+            self.session_id = None
+
+    def close(self) -> None:
+        self.destroy_session()
+        self.http_client.close()
 
     def get(
         self,
@@ -150,7 +175,10 @@ class FlareSolverrHTTPClient:
         return self
 
     def __exit__(self, *args):
-        self.http_client.close()
+        try:
+            self.fs.close()
+        finally:
+            self.http_client.close()
 
     @property
     def cookies(self) -> httpx.Cookies:
