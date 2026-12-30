@@ -95,7 +95,7 @@ class FlareSolverr:
         if cookies:
             payload['cookies'] = [{'name': k, 'value': v} for
                                   k, v in cookies.items()]
-        if method.lower() == 'post' and data:
+        if method.lower() == 'post' and data is not None:
             payload['postData'] = f'$$post={base64.b64encode(data.encode()).decode()}' \
                 if isinstance(data, str) else urllib.parse.urlencode(data)
         # make POST request

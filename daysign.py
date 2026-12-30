@@ -76,7 +76,10 @@ def daysign(
           if flaresolverr_url else httpx.Client(cookies=cookies, http2=True)) as client:
 
         @contextmanager
-        def _request(method, url, *args, **kwargs):
+        def _request(method, url, *args, xhr=False, **kwargs):
+            if xhr and flaresolverr_url:
+                url += '&$$headers[]=x-requested-with:XMLHttpRequest'
+
             r = client.request(method=method, url=url,
                                headers={
                                    'user-agent': DEFAULT_USER_AGENT,
@@ -203,21 +206,26 @@ def daysign(
 
         def _load_captcha():
             time.sleep(random.randint(5, 8))  # rate limit on captcha loading
-            with _request(method='get', url=f'https://{SEHUATANG_HOST}/misc.php?mod=captcha') as r:
+            with _request(method='post', url=f'https://{SEHUATANG_HOST}/misc.php?mod=captcha&scene=sign&action=get', data={}, xhr=True) as r:
                 captcha = _decode_json_from_resp(r)
                 return captcha
 
-        def _submit_captcha(value: str):
+        def _submit_captcha(captcha_id: str, value: str):
             time.sleep(random.randint(2, 3))
-            with _request(method='post', url=f'https://{SEHUATANG_HOST}/misc.php?mod=captcha&action=check', data=value) as r:
+            with _request(method='post', url=f'https://{SEHUATANG_HOST}/misc.php?mod=captcha&scene=sign&action=check',
+                          data={
+                              'captcha_id': captcha_id,
+                              'value': value,
+            }, xhr=True) as r:
                 data = _decode_json_from_resp(r)
                 return data
 
-        def _do_sign():
+        def _do_sign(ticket: str):
             time.sleep(random.randint(0, 1))
-            with _request(method='get', url=f'https://{SEHUATANG_HOST}/plugin.php?id=dd_sign&ac=sign_v2') as r:
-                captcha = _decode_json_from_resp(r)
-                return captcha
+            with _request(method='post', url=f'https://{SEHUATANG_HOST}/plugin.php?id=dd_sign&ac=sign_v2',
+                          data={'captcha_ticket': ticket}) as r:
+                data = _decode_json_from_resp(r)
+                return data
 
         captcha_retry_cnt = 6
         for retry in range(captcha_retry_cnt):
@@ -230,31 +238,33 @@ def daysign(
             #     json.dump(captcha, f)
 
             try:
-                print(
-                    f'try #{retry} captcha solving: type={captcha["data"]["type"]}')
-            except:
-                print(f'load captcha error: {captcha}')
-                return  # stop retrying
+                captcha_id = captcha['data']['captcha_id']
+                captcha_type = captcha['data']['type']
+            except (KeyError, TypeError):
+                raise Exception(f'load captcha error: {captcha}')
+
+            print(f'try #{retry} captcha solving: type={captcha_type}')
 
             try:
                 ans = resolve_captcha(captcha)
                 print(f"resolved answer: {ans}")
-                data = _submit_captcha(ans)
+                data = _submit_captcha(captcha_id, ans)
                 print(f'submitted answer: {data}')
                 match data.get("data"):
                     case "ok":
-                        data = _do_sign()
+                        data = _do_sign(data["ticket"])
                         print(f'daysign requested: {data}')
                         return data
                     case "failure":
                         # failed, maybe try again
-                        print(f'captcha resolving failed, try again')
+                        print('captcha resolving failed, try again')
                         continue
             except CaptchaError as e:
                 print(f"captcha error: {e}")
                 continue
 
-            return  # stop retrying
+            # unexpected response, stop retrying
+            raise Exception(f'submit captcha error: {data}')
         else:
             raise Exception("maximum captcha retries reached")
 
