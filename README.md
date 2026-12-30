@@ -1,5 +1,3 @@
-
-
 # 98tang Daysign Script
 
 ## How to use in [Qinglong](https://github.com/whyour/qinglong) (Recommended)
